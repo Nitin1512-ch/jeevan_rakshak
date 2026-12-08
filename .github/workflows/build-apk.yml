@@ -545,8 +545,7 @@ jobs:
             adb shell pm grant org.jeevanrakshak android.permission.ACCESS_COARSE_LOCATION
             adb shell pm grant org.jeevanrakshak android.permission.ACCESS_FINE_LOCATION
             adb shell pm grant org.jeevanrakshak android.permission.POST_NOTIFICATIONS
-            cd android-build
-            gradle --no-daemon :app:connectedDebugAndroidTest
+            gradle --project-dir android-build --no-daemon :app:connectedDebugAndroidTest
       - name: Upload emulator test results
         if: always()
         uses: actions/upload-artifact@v4

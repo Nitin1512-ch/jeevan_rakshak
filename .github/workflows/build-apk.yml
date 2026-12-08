@@ -96,6 +96,7 @@ jobs:
           import android.Manifest
           import android.app.*
           import android.content.*
+          import android.content.pm.PackageManager
           import android.hardware.*
           import android.location.*
           import android.os.*
@@ -145,11 +146,27 @@ jobs:
                       hasSensor = sensor != null && sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
                       if (!hasSensor) { monitoring = false; report("Motion sensor unavailable; automatic detection is off"); stopSelf(); return START_NOT_STICKY }
                   }
-                  try { for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) { if (locations.isProviderEnabled(p)) { locations.getLastKnownLocation(p)?.let { onLocationChanged(it) }; locations.requestLocationUpdates(p, 2000L, 0f, this) } } } catch (_: Exception) { }
+                  if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                      checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                      for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                          try {
+                              if (locations.isProviderEnabled(p)) {
+                                  locations.getLastKnownLocation(p)?.let { onLocationChanged(it) }
+                                  locations.requestLocationUpdates(p, 2000L, 0f, this)
+                              }
+                          } catch (_: SecurityException) { last = null }
+                            catch (_: IllegalArgumentException) { /* Provider unavailable on this device. */ }
+                      }
+                  } else { last = null }
                   if (action == DEMO) alert(true) else if (action == SOS) alert(!store().getBoolean("live", false)) else if (deadline == 0L) status("Monitoring on • ${if (store().getBoolean("live", false)) "Live alerts enabled" else "Demo mode"}")
                   return START_NOT_STICKY
               }
-              private fun status(s: String) { report(s); nm.notify(101, notification(s)) }
+              private fun postNotification(id: Int, value: Notification) {
+                  if (Build.VERSION.SDK_INT >= 33 &&
+                      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+                  try { nm.notify(id, value) } catch (_: SecurityException) { }
+              }
+              private fun status(s: String) { report(s); postNotification(101, notification(s)) }
               override fun onSensorChanged(e: SensorEvent) {
                   if (!monitoring || deadline != 0L) return
                   val now = SystemClock.elapsedRealtime(); if (now < cooldown) return
@@ -168,7 +185,7 @@ jobs:
                       val secs = ceil((deadline - SystemClock.elapsedRealtime()) / 1000.0).toInt()
                       if (secs <= 0) { deadline = 0; countdown = null; nm.cancel(102); cooldown = SystemClock.elapsedRealtime() + 30000; dispatch(); return }
                       val s = "${if (demo) "TEST" else "Possible accident"} • Alert in $secs s. Cancel if safe."
-                      report(s); nm.notify(102, notification(s, true)); h.postDelayed(this, 250)
+                      report(s); postNotification(102, notification(s, true)); h.postDelayed(this, 250)
                   } }; countdown = task; h.post(task)
               }
               private fun cancel() { if (deadline == 0L) return; countdown?.let { h.removeCallbacks(it) }; countdown = null; deadline = 0; cooldown = SystemClock.elapsedRealtime() + 30000; nm.cancel(102); status("Alert cancelled • No SMS sent"); if (!monitoring) finishSession() }
@@ -176,7 +193,7 @@ jobs:
               private fun dispatch() {
                   if (demo || !store().getBoolean("live", false)) { status("TEST complete • No real SMS sent"); if (!monitoring) finishSession(); return }
                   val phones = (0..3).mapNotNull { store().getString("phone$it", "") }.filter { it.isNotBlank() }.distinct()
-                  if (phones.isEmpty() || !allowed(Manifest.permission.SEND_SMS)) { status("Alert not sent • Missing contacts or SMS permission"); if (!monitoring) finishSession(); return }
+                  if (phones.isEmpty() || checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) { status("Alert not sent • Missing contacts or SMS permission"); if (!monitoring) finishSession(); return }
                   val l = last?.takeIf { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos <= 120_000_000_000L }
                   val msg = "Jeevan Rakshak: Possible emergency. Please check on me. " + (if (l != null) "Location: https://maps.google.com/?q=${l.latitude},${l.longitude}" else "Current location unavailable.")
                   var queued = 0
@@ -185,9 +202,11 @@ jobs:
                       val parts = sms.divideMessage(msg)
                       val sent = ArrayList<PendingIntent>()
                       for (j in parts.indices) { val it = Intent(this, SmsResult::class.java).putExtra("contact", i+1).putExtra("part", j+1).putExtra("parts", parts.size).setData(android.net.Uri.parse("jr://sms/${SystemClock.elapsedRealtimeNanos()}/$i/$j")); sent.add(PendingIntent.getBroadcast(this, 0, it, PendingIntent.FLAG_IMMUTABLE)) }
+                      if (checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) break
                       if (parts.size == 1) sms.sendTextMessage(phone, null, parts[0], sent[0], null) else sms.sendMultipartTextMessage(phone, null, parts, sent, null)
                       queued++
-                  } catch (_: Exception) { }
+                  } catch (_: SecurityException) { break }
+                    catch (_: Exception) { /* Continue with the remaining contacts. */ }
                   status("SMS submitted for $queued/${phones.size} contacts • Delivery not confirmed")
                   if (!monitoring) finishSession()
               }
@@ -331,6 +350,15 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk ../Jeevan-Rakshak.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose ../Jeevan-Rakshak.apk
           sha256sum ../Jeevan-Rakshak.apk > ../Jeevan-Rakshak.apk.sha256
+      - name: Upload full Android lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-lint-report
+          path: |
+            android-build/app/build/reports/lint-results-debug.*
+            android-build/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: Jeevan-Rakshak-APK

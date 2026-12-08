@@ -82,6 +82,7 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
               <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false"/>
+              <uses-feature android:name="android.hardware.telephony" android:required="false"/>
               <application android:label="Jeevan Rakshak" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
                   <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
                   <service android:name=".MonitorService" android:exported="false" android:foregroundServiceType="location"/>
@@ -197,7 +198,17 @@ jobs:
                   val l = last?.takeIf { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos <= 120_000_000_000L }
                   val msg = "Jeevan Rakshak: Possible emergency. Please check on me. " + (if (l != null) "Location: https://maps.google.com/?q=${l.latitude},${l.longitude}" else "Current location unavailable.")
                   var queued = 0
-                  val sms = if (Build.VERSION.SDK_INT >= 31) requireNotNull(getSystemService(SmsManager::class.java)) else SmsManager.getDefault()
+                  if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
+                      status("Alert not sent • Device has no cellular telephony support")
+                      if (!monitoring) finishSession()
+                      return
+                  }
+                  val sms = if (Build.VERSION.SDK_INT >= 31) getSystemService(SmsManager::class.java) else SmsManager.getDefault()
+                  if (sms == null) {
+                      status("Alert not sent • SMS service unavailable")
+                      if (!monitoring) finishSession()
+                      return
+                  }
                   for ((i, phone) in phones.withIndex()) try {
                       val parts = sms.divideMessage(msg)
                       val sent = ArrayList<PendingIntent>()
@@ -350,6 +361,12 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk ../Jeevan-Rakshak.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose ../Jeevan-Rakshak.apk
           sha256sum ../Jeevan-Rakshak.apk > ../Jeevan-Rakshak.apk.sha256
+      - name: Print full Android lint report
+        if: always()
+        shell: bash
+        run: |
+          report="android-build/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+          if [[ -f "$report" ]]; then cat "$report"; fi
       - name: Upload full Android lint report
         if: always()
         uses: actions/upload-artifact@v4

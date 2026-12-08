@@ -9,7 +9,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -67,11 +67,18 @@ jobs:
                   targetSdk 34
                   versionCode 1
                   versionName '1.0-demo'
+                  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
               }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = '17' }
           }
+          dependencies {
+              androidTestImplementation 'androidx.test:runner:1.5.2'
+              androidTestImplementation 'androidx.test:core:1.5.0'
+              androidTestImplementation 'androidx.test.ext:junit:1.1.5'
+          }
           JR_SOURCE_1_END
+          printf '%s\n' 'android.useAndroidX=true' > gradle.properties
           mkdir -p 'app/src/main'
           cat > 'app/src/main/AndroidManifest.xml' <<'JR_SOURCE_2_END'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -354,6 +361,140 @@ jobs:
               override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
           }
           JR_SOURCE_4_END
+          mkdir -p app/src/androidTest/java/org/jeevanrakshak
+          cat > app/src/androidTest/java/org/jeevanrakshak/SafetySmokeTest.kt <<'JR_TEST_END'
+          package org.jeevanrakshak
+          
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.os.SystemClock
+          import android.view.View
+          import android.view.ViewGroup
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.Switch
+          import android.widget.TextView
+          import androidx.test.core.app.ActivityScenario
+          import androidx.test.ext.junit.runners.AndroidJUnit4
+          import androidx.test.platform.app.InstrumentationRegistry
+          import org.junit.After
+          import org.junit.Assert.*
+          import org.junit.Before
+          import org.junit.Test
+          import org.junit.runner.RunWith
+          
+          @RunWith(AndroidJUnit4::class)
+          class SafetySmokeTest {
+              private val ctx: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
+              private val prefs get() = ctx.getSharedPreferences("safety", Context.MODE_PRIVATE)
+          
+              @Before fun reset() {
+                  ctx.stopService(Intent(ctx, MonitorService::class.java))
+                  await("monitor service stopped") { !MonitorService.running }
+                  assertTrue(prefs.edit().clear().commit())
+                  // CI explicitly grants GPS and notification permissions; SMS is never granted.
+                  assertEquals(PackageManager.PERMISSION_DENIED, ctx.checkSelfPermission(android.Manifest.permission.SEND_SMS))
+                  assertFalse(prefs.getBoolean("live", false))
+              }
+          
+              @After fun cleanup() {
+                  ctx.stopService(Intent(ctx, MonitorService::class.java))
+                  await("cleanup stopped service") { !MonitorService.running }
+                  prefs.edit().clear().commit()
+              }
+          
+              private fun views(v: View): List<View> =
+                  listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { views(v.getChildAt(it)) } else emptyList()
+          
+              private fun click(s: ActivityScenario<MainActivity>, label: String) {
+                  s.onActivity { a ->
+                      val b = views(a.window.decorView).filterIsInstance<Button>().firstOrNull { it.text.toString() == label }
+                      assertNotNull("Button not found: " + label, b)
+                      assertTrue("Click not handled: " + label, b!!.performClick())
+                  }
+              }
+          
+              private fun await(description: String, timeout: Long = 15000L, predicate: () -> Boolean) {
+                  val end = SystemClock.elapsedRealtime() + timeout
+                  while (SystemClock.elapsedRealtime() < end) {
+                      if (predicate()) return
+                      SystemClock.sleep(100)
+                  }
+                  assertTrue("Timed out: " + description + "; status=" + prefs.getString("status", ""), predicate())
+              }
+          
+              private fun statusContains(value: String) = prefs.getString("status", "").orEmpty().contains(value)
+          
+              @Test fun launchAndDefaultSafeMode() {
+                  ActivityScenario.launch(MainActivity::class.java).use { s ->
+                      s.onActivity { a ->
+                          val all = views(a.window.decorView)
+                          assertTrue(all.filterIsInstance<TextView>().any { it.text.toString() == "JEEVAN RAKSHAK" })
+                          assertEquals(4, all.filterIsInstance<EditText>().size)
+                          assertFalse(all.filterIsInstance<Switch>().single().isChecked)
+                          assertTrue(all.filterIsInstance<Button>().any { it.text.toString() == "SOS • Request help" })
+                      }
+                  }
+              }
+          
+              @Test fun saveContactsAndRejectInvalidNumber() {
+                  ActivityScenario.launch(MainActivity::class.java).use { s ->
+                      s.onActivity { a -> views(a.window.decorView).filterIsInstance<EditText>()[0].setText("5550100123") }
+                      click(s, "Save contacts")
+                      assertEquals("5550100123", prefs.getString("phone0", ""))
+                      s.recreate()
+                      s.onActivity { a ->
+                          val f = views(a.window.decorView).filterIsInstance<EditText>()[0]
+                          assertEquals("5550100123", f.text.toString())
+                          f.setText("123")
+                      }
+                      click(s, "Save contacts")
+                      assertEquals("5550100123", prefs.getString("phone0", ""))
+                  }
+              }
+          
+              @Test fun simulatedAccidentCompletesWithoutSms() {
+                  ActivityScenario.launch(MainActivity::class.java).use { s ->
+                      click(s, "Simulate accident (no SMS)")
+                      await("demo countdown") { statusContains("TEST • Alert in") }
+                      await("demo completion", 20000L) { statusContains("TEST complete • No real SMS sent") }
+                      await("demo service stopped") { !MonitorService.running }
+                      assertFalse(prefs.getBoolean("live", false))
+                  }
+              }
+          
+              @Test fun cancelPendingAlert() {
+                  ActivityScenario.launch(MainActivity::class.java).use { s ->
+                      click(s, "Simulate accident (no SMS)")
+                      await("demo countdown") { statusContains("TEST • Alert in") }
+                      click(s, "I'm safe • Cancel pending alert")
+                      await("alert cancelled") { statusContains("Alert cancelled • No SMS sent") }
+                      await("service stopped after cancel") { !MonitorService.running }
+                      SystemClock.sleep(11000L)
+                      assertTrue(statusContains("Alert cancelled • No SMS sent"))
+                  }
+              }
+          
+              @Test fun manualSosInDemoMode() {
+                  ActivityScenario.launch(MainActivity::class.java).use { s ->
+                      click(s, "SOS • Request help")
+                      await("SOS countdown") { statusContains("TEST • Alert in") }
+                      await("SOS demo completed", 20000L) { statusContains("TEST complete • No real SMS sent") }
+                      await("SOS service stopped") { !MonitorService.running }
+                  }
+              }
+          
+              @Test fun startAndStopMonitoring() {
+                  ActivityScenario.launch(MainActivity::class.java).use { s ->
+                      click(s, "Start monitoring")
+                      await("monitoring active") { MonitorService.running && statusContains("Monitoring on") }
+                      click(s, "Stop monitoring")
+                      await("monitoring stopped") { !MonitorService.running && statusContains("Monitoring off") }
+                  }
+              }
+          }
+          JR_TEST_END
       - name: Compile and package APK
         working-directory: android-build
         run: |
@@ -383,3 +524,35 @@ jobs:
             Jeevan-Rakshak.apk
             Jeevan-Rakshak.apk.sha256
           if-no-files-found: error
+      - name: Enable emulator hardware acceleration
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Run Android 34 emulator functional tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            adb install -r Jeevan-Rakshak.apk
+            adb shell pm grant org.jeevanrakshak android.permission.ACCESS_COARSE_LOCATION
+            adb shell pm grant org.jeevanrakshak android.permission.ACCESS_FINE_LOCATION
+            adb shell pm grant org.jeevanrakshak android.permission.POST_NOTIFICATIONS
+            cd android-build
+            gradle --no-daemon :app:connectedDebugAndroidTest
+      - name: Upload emulator test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-emulator-test-results
+          path: |
+            android-build/app/build/outputs/androidTest-results/
+            android-build/app/build/reports/androidTests/
+          if-no-files-found: warn

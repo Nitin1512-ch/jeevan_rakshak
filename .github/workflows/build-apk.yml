@@ -65,8 +65,8 @@ jobs:
                   applicationId 'org.jeevanrakshak.demo'
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName '2.0-management-demo'
+                  versionCode 3
+                  versionName '2.1-management-demo'
                   testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
               }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -164,7 +164,7 @@ jobs:
                             catch (_: IllegalArgumentException) { /* Provider unavailable on this device. */ }
                       }
                   } else { last = null }
-                  if (action == DEMO) alert(true) else if (action == SOS) alert(false) else if (deadline == 0L) status("Monitoring on • Demo mode only")
+                  if (action == DEMO) alert(true) else if (action == SOS) alert(false) else if (deadline == 0L) status("Monitoring on • SMS preview only")
                   return START_NOT_STICKY
               }
               private fun postNotification(id: Int, value: Notification) {
@@ -190,20 +190,20 @@ jobs:
                   val task = object : Runnable { override fun run() {
                       val secs = ceil((deadline - SystemClock.elapsedRealtime()) / 1000.0).toInt()
                       if (secs <= 0) { deadline = 0; countdown = null; nm.cancel(102); cooldown = SystemClock.elapsedRealtime() + 30000; dispatch(); return }
-                      val s = "${if (demo) "TEST" else "DEMO SOS"} • Alert in $secs s. Cancel if safe."
+                      val s = "${if (demo) "Practice alert" else "SOS preview"} • Alert in $secs s. Cancel if safe."
                       report(s); postNotification(102, notification(s, true)); h.postDelayed(this, 250)
                   } }; countdown = task; h.post(task)
               }
               private fun cancel() { if (deadline == 0L) return; countdown?.let { h.removeCallbacks(it) }; countdown = null; deadline = 0; cooldown = SystemClock.elapsedRealtime() + 30000; nm.cancel(102); status("Alert cancelled • No SMS sent"); if (!monitoring) finishSession() }
               private fun finishSession() { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
               private fun dispatch() {
-                  if (demo) { status("TEST complete • No real SMS sent"); if (!monitoring) finishSession(); return }
+                  if (demo) { status("Alert complete • No SMS sent"); if (!monitoring) finishSession(); return }
                   val phone = (0..3).mapNotNull { store().getString("phone$it", "") }.firstOrNull { it.isNotBlank() }
-                  if (phone == null) { status("DEMO SOS complete • Save a contact to prepare an SMS draft"); if (!monitoring) finishSession(); return }
+                  if (phone == null) { status("SOS preview complete • Save a contact to prepare an SMS draft"); if (!monitoring) finishSession(); return }
                   val l = last?.takeIf { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0L..120_000_000_000L }
                   val msg = "Jeevan Rakshak DEMO / TEST ONLY. No emergency reported. " + (if (l != null) "Example location (current device): https://maps.google.com/?q=${l.latitude},${l.longitude}" else "Current location unavailable.")
                   store().edit().putString("draftPhone", phone).putString("draftBody", msg).apply()
-                  status("DEMO SOS complete • SMS draft ready • Nothing sent")
+                  status("SMS draft ready • Nothing sent")
                   if (!monitoring) finishSession()
               }
               override fun onLocationChanged(location: Location) { if (last == null || location.elapsedRealtimeNanos >= last!!.elapsedRealtimeNanos) last = location }
@@ -311,11 +311,11 @@ jobs:
                   header.addView(brand,LinearLayout.LayoutParams(0,-2,1f).apply { leftMargin = dp(12) })
                   add(root,header)
                   statusCard = stack().apply { background = shape(NAVY,22); setPadding(dp(16),dp(14),dp(16),dp(14)) }
-                  add(statusCard,label("ROAD SAFETY  •  PROTOTYPE",11f,0xffb5cee8.toInt(),true))
+                  add(statusCard,label("ROAD SAFETY",11f,0xffb5cee8.toInt(),true))
                   state = label("Monitoring off",21f,Color.WHITE,true); add(statusCard,state,6)
                   progress = ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max = 10; progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) }
                   add(statusCard,progress,6)
-                  add(statusCard,label("Test alerts only. No automatic SMS.",12f,0xffe2e8f0.toInt()),4)
+                  add(statusCard,label("SMS preview only • No automatic alerts",12f,0xffe2e8f0.toInt()),4)
                   add(root,statusCard,12)
                   val protection = card()
                   monitorSwitch = Switch(this).apply { text = "Accident monitoring"; textSize = 16f; setTextColor(ink); setTypeface(Typeface.DEFAULT,Typeface.BOLD); minHeight = dp(48) }
@@ -363,7 +363,7 @@ jobs:
                       shortcuts.addView(btn,LinearLayout.LayoutParams(0,dp(48),1f).apply { if(i>0) leftMargin=dp(6) })
                   }
                   add(help,shortcuts,6); add(root,help,8)
-                  add(root,label("Experimental prototype. Not for real emergencies.",11f,muted),8)
+                  add(root,label("Accident detection is experimental. Not for real emergencies.",11f,muted),8)
                   refreshDashboard()
               }
               private fun open(uri: String, action: String = Intent.ACTION_VIEW) { try { startActivity(Intent(action, Uri.parse(uri))) } catch (_: Exception) { Toast.makeText(this, "No compatible app found", Toast.LENGTH_SHORT).show() } }
@@ -371,8 +371,8 @@ jobs:
                   val phone = store().getString("draftPhone", "").orEmpty()
                   val body = store().getString("draftBody", "").orEmpty()
                   if (phone.isBlank() || body.isBlank()) { Toast.makeText(this, "Complete the demo SOS countdown with a saved contact first", Toast.LENGTH_LONG).show(); return }
-                  AlertDialog.Builder(this).setTitle("Open a test SMS?")
-                      .setMessage("Your messaging app will show a test message and may include your location. Nothing is sent unless you press Send there.")
+                  AlertDialog.Builder(this).setTitle("Preview emergency SMS")
+                      .setMessage("Your messaging app will open a practice message that may include your location. Nothing is sent unless you press Send there.")
                       .setNegativeButton("Cancel", null)
                       .setPositiveButton("Open draft") { _, _ ->
                           try {
@@ -502,7 +502,7 @@ jobs:
               @Test fun simulatedAccidentCompletesWithoutSms() {
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
                       click(s, "Simulate accident")
-                      await("demo countdown") { statusContains("DEMO SOS • Alert in") }
+                      await("demo countdown") { statusContains("SOS preview • Alert in") }
                       await("demo completion", 20000L) { statusContains("Save a contact") }
                       await("demo service stopped") { !MonitorService.running }
                       }
@@ -511,7 +511,7 @@ jobs:
               @Test fun cancelPendingAlert() {
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
                       click(s, "Simulate accident")
-                      await("demo countdown") { statusContains("DEMO SOS • Alert in") }
+                      await("demo countdown") { statusContains("SOS preview • Alert in") }
                       await("cancel button visible") { var shown = false; s.onActivity { a -> shown = views(a.window.decorView).filterIsInstance<Button>().any { it.text.toString() == "I am safe" && it.isShown } }; shown }
                       click(s, "I am safe")
                       await("alert cancelled") { statusContains("Alert cancelled • No SMS sent") }
@@ -525,7 +525,7 @@ jobs:
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
                       s.onActivity { a -> views(a.window.decorView).filterIsInstance<EditText>()[0].setText("5550100123") }
                       click(s, "Simulate accident")
-                      await("SOS countdown") { statusContains("DEMO SOS • Alert in") }
+                      await("SOS countdown") { statusContains("SOS preview • Alert in") }
                       await("SOS demo completed", 20000L) { statusContains("SMS draft ready • Nothing sent") }
                       assertEquals("5550100123", prefs.getString("draftPhone", ""))
                       assertTrue(prefs.getString("draftBody", "").orEmpty().startsWith("Jeevan Rakshak DEMO / TEST ONLY"))

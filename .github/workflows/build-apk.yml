@@ -65,8 +65,8 @@ jobs:
                   applicationId 'org.jeevanrakshak.demo'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1
-                  versionName '1.0-management-demo'
+                  versionCode 2
+                  versionName '2.0-management-demo'
                   testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
               }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -88,7 +88,7 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
               <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false"/>
-              <application android:label="Jeevan Rakshak Demo" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
+              <application android:label="Jeevan Rakshak" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
                   <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
                   <service android:name=".MonitorService" android:exported="false" android:foregroundServiceType="location"/>
               </application>
@@ -111,6 +111,7 @@ jobs:
               companion object {
                   const val START = "monitor.start"; const val SOS = "monitor.sos"; const val DEMO = "monitor.demo"; const val CANCEL = "monitor.cancel"; const val STOP = "monitor.stop"
                   @Volatile var running = false
+                  @Volatile var monitoringActive = false
               }
               private val h = Handler(Looper.getMainLooper())
               private lateinit var sensors: SensorManager
@@ -134,20 +135,21 @@ jobs:
               private fun pi(action: String, id: Int) = PendingIntent.getService(this, id, Intent(this, MonitorService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
               private fun notification(s: String, warning: Boolean = false): Notification {
                   val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                  val b = Notification.Builder(this, if (warning) "alert" else "monitor").setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("Jeevan Rakshak Demo").setContentText(s).setStyle(Notification.BigTextStyle().bigText(s)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+                  val b = Notification.Builder(this, if (warning) "alert" else "monitor").setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("Jeevan Rakshak").setContentText(s).setStyle(Notification.BigTextStyle().bigText(s)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
                   if (warning) b.addAction(Notification.Action.Builder(null, "I'm safe / Cancel", pi(CANCEL, 2)).build())
                   else b.addAction(Notification.Action.Builder(null, "Stop", pi(STOP, 3)).build())
                   return b.build()
               }
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   val action = intent?.action ?: STOP
-                  if (action == STOP) { stopSelf(); return START_NOT_STICKY }
+                  if (action == STOP) { monitoringActive = false; report("Monitoring off"); stopSelf(); return START_NOT_STICKY }
                   if (action == CANCEL) { cancel(); return START_NOT_STICKY }
                   try { startForeground(101, notification("Safety session active")) } catch (_: Exception) { report("Monitoring could not start: check location permission"); stopSelf(); return START_NOT_STICKY }
                   if (action == START && !monitoring) {
                       monitoring = true
                       val sensor = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
                       hasSensor = sensor != null && sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+                      monitoringActive = hasSensor
                       if (!hasSensor) { monitoring = false; report("Motion sensor unavailable; automatic detection is off"); stopSelf(); return START_NOT_STICKY }
                   }
                   if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -210,7 +212,7 @@ jobs:
               @Deprecated("Deprecated in Android") override fun onStatusChanged(provider: String, status: Int, extras: Bundle?) {}
               override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
               override fun onBind(intent: Intent?): IBinder? = null
-              override fun onDestroy() { running = false; h.removeCallbacksAndMessages(null); sensors.unregisterListener(this); try { locations.removeUpdates(this) } catch (_: Exception) {}; nm.cancel(102); if (deadline != 0L) report("Monitoring ended • Pending alert cancelled"); super.onDestroy() }
+              override fun onDestroy() { running = false; monitoringActive = false; h.removeCallbacksAndMessages(null); sensors.unregisterListener(this); try { locations.removeUpdates(this) } catch (_: Exception) {}; nm.cancel(102); if (deadline != 0L) report("Monitoring ended • Pending alert cancelled"); super.onDestroy() }
           }
           JR_SOURCE_3_END
           mkdir -p 'app/src/main/java/org/jeevanrakshak'
@@ -243,52 +245,126 @@ jobs:
               private val handler = Handler(Looper.getMainLooper())
               private val refresh = object : Runnable {
                   override fun run() {
-                      state.text = store().getString("status", "Monitoring off")
+                      refreshDashboard()
                       handler.postDelayed(this, 400)
                   }
               }
+              private val ink = 0xff14263d.toInt()
+              private val muted = 0xff475569.toInt()
+              private val paper = 0xfff2f6fa.toInt()
+              private val blue = 0xff1755b6.toInt()
+              private val red = 0xffb42335.toInt()
+              private val green = 0xff087653.toInt()
+              private lateinit var contactEditor: LinearLayout
+              private lateinit var summary: TextView
+              private lateinit var draftButton: Button
+              private lateinit var cancelButton: Button
+              private lateinit var statusCard: LinearLayout
+              private lateinit var progress: ProgressBar
+              private lateinit var monitorSwitch: Switch
+              private var refreshing = false
               private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
-              private fun text(s: String, size: Float, bold: Boolean = false): TextView = TextView(this).apply {
-                  text = s; textSize = size; setTextColor(LIGHT)
-                  if (bold) setTypeface(null, Typeface.BOLD)
-                  setPadding(0, dp(7), 0, dp(7))
-                  root.addView(this, LinearLayout.LayoutParams(-1, -2))
+              private fun shape(c: Int, radius: Int = 18, border: Int = 0): GradientDrawable = GradientDrawable().apply {
+                  setColor(c); cornerRadius = dp(radius).toFloat(); if (border != 0) setStroke(dp(1), border)
               }
-              private fun button(s: String, color: Int = TEAL, click: () -> Unit) {
-                  val b = Button(this).apply { text = s; isAllCaps = false; setTextColor(Color.WHITE); textSize = 16f
-                      background = GradientDrawable().apply { setColor(color); cornerRadius = dp(12).toFloat() }
-                      setOnClickListener { click() } }
-                  root.addView(b, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8); bottomMargin = dp(4) })
+              private fun stack() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+              private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+              private fun label(s: String, size: Float, c: Int = ink, bold: Boolean = false) = TextView(this).apply {
+                  text = s; textSize = size; setTextColor(c); if (bold) setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+              }
+              private fun card() = stack().apply { background = shape(Color.WHITE,18,0xffdce5ef.toInt()); setPadding(dp(14),dp(12),dp(14),dp(12)) }
+              private fun add(parent: LinearLayout, v: android.view.View, top: Int = 0) {
+                  parent.addView(v, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(top) })
+              }
+              private fun action(s: String, c: Int, fg: Int = Color.WHITE, click: () -> Unit) = Button(this).apply {
+                  text = s; isAllCaps = false; setTextColor(fg); textSize = 14f; setTypeface(Typeface.DEFAULT,Typeface.BOLD)
+                  minHeight = dp(48); minimumHeight = dp(48); setPadding(dp(8),0,dp(8),0)
+                  background = shape(c,12); setOnClickListener { click() }
+              }
+              private fun refreshDashboard() {
+                  val current = store().getString("status","Monitoring off").orEmpty()
+                  state.text = current
+                  val count = (0..3).count { !store().getString("phone$it","").isNullOrBlank() }
+                  summary.text = "$count of 4 contacts saved"
+                  val secs = Regex("Alert in ([0-9]+) s").find(current)?.groupValues?.get(1)?.toIntOrNull()
+                  val ready = !store().getString("draftBody","").isNullOrBlank() && !store().getString("draftPhone","").isNullOrBlank()
+                  progress.visibility = if (secs != null) android.view.View.VISIBLE else android.view.View.GONE
+                  progress.progress = secs ?: 0
+                  statusCard.background = shape(if (secs != null) 0xff8e2032.toInt() else if (ready) 0xff08634e.toInt() else NAVY,22)
+                  draftButton.visibility = if (ready && secs == null) android.view.View.VISIBLE else android.view.View.GONE
+                  cancelButton.visibility = if (secs != null) android.view.View.VISIBLE else android.view.View.GONE
+                  refreshing = true
+                  monitorSwitch.isChecked = MonitorService.monitoringActive
+                  refreshing = false
               }
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   window.statusBarColor = NAVY; window.navigationBarColor = NAVY
-                  root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(28)); setBackgroundColor(NAVY) }
-                  setContentView(ScrollView(this).apply { setBackgroundColor(NAVY); addView(root) })
-                  text("JEEVAN RAKSHAK • DEMO", 27f, true)
-                  text("Viksit Bharat Ki Pehchaan • Road Safety", 15f)
-                  state = text("Monitoring off", 19f, true)
-                  text("Management prototype only. Experimental crash detection; no automatic SMS or emergency dispatch. May miss crashes or give false alarms.", 14f)
-                  text("Emergency contacts (up to four)", 19f, true)
+                  root = stack().apply { setPadding(dp(16),dp(14),dp(16),dp(20)); setBackgroundColor(paper) }
+                  setContentView(ScrollView(this).apply { setBackgroundColor(paper); isFillViewport = true; addView(root) })
+                  val header = row()
+                  val logo = label("✚",24f,Color.WHITE,true).apply { gravity = android.view.Gravity.CENTER; background = shape(blue,14); contentDescription = "Safety" }
+                  header.addView(logo,LinearLayout.LayoutParams(dp(48),dp(48)))
+                  val brand = stack()
+                  add(brand,label("JEEVAN RAKSHAK",22f,ink,true))
+                  add(brand,label("Viksit Bharat Ki Pehchaan",12f,muted))
+                  header.addView(brand,LinearLayout.LayoutParams(0,-2,1f).apply { leftMargin = dp(12) })
+                  add(root,header)
+                  statusCard = stack().apply { background = shape(NAVY,22); setPadding(dp(16),dp(14),dp(16),dp(14)) }
+                  add(statusCard,label("ROAD SAFETY  •  PROTOTYPE",11f,0xffb5cee8.toInt(),true))
+                  state = label("Monitoring off",21f,Color.WHITE,true); add(statusCard,state,6)
+                  progress = ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply { max = 10; progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) }
+                  add(statusCard,progress,6)
+                  add(statusCard,label("Test alerts only. No automatic SMS.",12f,0xffe2e8f0.toInt()),4)
+                  add(root,statusCard,12)
+                  val protection = card()
+                  monitorSwitch = Switch(this).apply { text = "Accident monitoring"; textSize = 16f; setTextColor(ink); setTypeface(Typeface.DEFAULT,Typeface.BOLD); minHeight = dp(48) }
+                  add(protection,monitorSwitch)
+                  monitorSwitch.setOnCheckedChangeListener { _, checked ->
+                      if (!refreshing) {
+                          if (checked) launch(MonitorService.START)
+                          else { stopService(Intent(this,MonitorService::class.java)); report("Monitoring off") }
+                      }
+                  }
+                  add(root,protection,8)
+                  val contacts = card()
+                  val contactRow = row()
+                  val contactLabels = stack()
+                  add(contactLabels,label("Emergency contacts",16f,ink,true))
+                  summary = label("",12f,muted); add(contactLabels,summary,3)
+                  contactRow.addView(contactLabels,LinearLayout.LayoutParams(0,-2,1f))
+                  contactRow.addView(action("Manage",0xffe7efff.toInt(),blue) {
+                      contactEditor.visibility = if (contactEditor.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
+                  },LinearLayout.LayoutParams(dp(90),dp(48)))
+                  add(contacts,contactRow)
+                  contactEditor = stack().apply { visibility = android.view.View.GONE }
                   repeat(4) { i ->
-                      val f = EditText(this).apply { hint = "Contact ${i + 1} phone number"; inputType = android.text.InputType.TYPE_CLASS_PHONE; setSingleLine(); setTextColor(LIGHT); setHintTextColor(0xff94a3b8.toInt()); setText(store().getString("phone$i", "")) }
-                      fields.add(f); root.addView(f, ViewGroup.LayoutParams(-1, -2))
+                      val f = EditText(this).apply { hint = "Contact ${i+1} phone number"; inputType = android.text.InputType.TYPE_CLASS_PHONE; setSingleLine(); setTextColor(ink); setHintTextColor(muted); setText(store().getString("phone$i","")); textSize = 14f; setPadding(dp(10),dp(8),dp(10),dp(8)); background = shape(paper,10); minHeight = dp(48) }
+                      fields.add(f); add(contactEditor,f,6)
                   }
-                  button("Save contacts") { saveContacts(true) }
-                  text("Demo mode: alerts are simulated. An SMS draft can be opened manually after SOS; no message is sent automatically.", 14f)
-                  button("Start monitoring") { launch(MonitorService.START) }
-                  button("Stop monitoring", 0xff475569.toInt()) { stopService(Intent(this, MonitorService::class.java)); report("Monitoring off") }
-                  button("SOS • Demo countdown", 0xffb91c1c.toInt()) { launch(MonitorService.SOS) }
-                  button("Open prepared SMS draft") { openDraft() }
-                  button("Simulate accident (no SMS)", 0xff0369a1.toInt()) { launch(MonitorService.DEMO) }
-                  button("I'm safe • Cancel pending alert", 0xff15803d.toInt()) {
-                      if (MonitorService.running) startService(Intent(this, MonitorService::class.java).setAction(MonitorService.CANCEL))
+                  add(contactEditor,action("Save contacts",blue) { if (saveContacts(true)) { contactEditor.visibility = android.view.View.GONE; refreshDashboard() } },8)
+                  add(contacts,contactEditor); add(root,contacts,8)
+                  val emergency = card()
+                  add(emergency,label("Emergency response",16f,ink,true))
+                  add(emergency,label("Simulate an accident and preview the alert",12f,muted),3)
+                  add(emergency,action("Simulate accident",red) { launch(MonitorService.SOS) },8)
+                  cancelButton = action("I am safe",green) { if (MonitorService.running) startService(Intent(this,MonitorService::class.java).setAction(MonitorService.CANCEL)) }
+                  add(emergency,cancelButton,6)
+                  draftButton = action("Preview emergency SMS",blue) { openDraft() }; add(emergency,draftButton,6)
+                  add(root,emergency,8)
+                  val help = card(); add(help,label("Nearby help",16f,ink,true))
+                  val shortcuts = row()
+                  val items = listOf("Hospital" to "https://www.google.com/maps/search/hospitals+near+me/", "Police" to "https://www.google.com/maps/search/police+stations+near+me/", "112" to "tel:112")
+                  items.forEachIndexed { i, item ->
+                      val btn = action(item.first,if(i==2) 0xffffe8e8.toInt() else 0xffe7efff.toInt(),if(i==2) red else blue) {
+                          if(i==2) AlertDialog.Builder(this).setTitle("Emergency helpline").setMessage("112 is for real emergencies. Do not call during a presentation.").setNegativeButton("Cancel",null).setPositiveButton("Open dialer") { _,_ -> open(item.second,Intent.ACTION_DIAL) }.show()
+                          else open(item.second)
+                      }
+                      shortcuts.addView(btn,LinearLayout.LayoutParams(0,dp(48),1f).apply { if(i>0) leftMargin=dp(6) })
                   }
-                  text("Nearby help", 19f, true)
-                  button("Find nearby hospitals") { open("https://www.google.com/maps/search/hospitals+near+me/") }
-                  button("Find nearby police stations") { open("https://www.google.com/maps/search/police+stations+near+me/") }
-                  button("Dial 112 (India)", 0xffb91c1c.toInt()) { open("tel:112", Intent.ACTION_DIAL) }
-                  text("Test alerts only. GPS availability varies. Monitoring can stop when Android restricts the app. Do not rely on this prototype in emergencies.", 13f)
+                  add(help,shortcuts,6); add(root,help,8)
+                  add(root,label("Experimental prototype. Not for real emergencies.",11f,muted),8)
+                  refreshDashboard()
               }
               private fun open(uri: String, action: String = Intent.ACTION_VIEW) { try { startActivity(Intent(action, Uri.parse(uri))) } catch (_: Exception) { Toast.makeText(this, "No compatible app found", Toast.LENGTH_SHORT).show() } }
               private fun openDraft() {
@@ -398,9 +474,9 @@ jobs:
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
                       s.onActivity { a ->
                           val all = views(a.window.decorView)
-                          assertTrue(all.filterIsInstance<TextView>().any { it.text.toString() == "JEEVAN RAKSHAK • DEMO" })
+                          assertTrue(all.filterIsInstance<TextView>().any { it.text.toString() == "JEEVAN RAKSHAK" })
                           assertEquals(4, all.filterIsInstance<EditText>().size)
-                          assertTrue(all.filterIsInstance<Button>().any { it.text.toString() == "SOS • Demo countdown" })
+                          assertTrue(all.filterIsInstance<Button>().any { it.text.toString() == "Simulate accident" })
                       }
                   }
               }
@@ -408,6 +484,7 @@ jobs:
               @Test fun saveContactsAndRejectInvalidNumber() {
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
                       s.onActivity { a -> views(a.window.decorView).filterIsInstance<EditText>()[0].setText("5550100123") }
+                      click(s, "Manage")
                       click(s, "Save contacts")
                       assertEquals("5550100123", prefs.getString("phone0", ""))
                       s.recreate()
@@ -416,6 +493,7 @@ jobs:
                           assertEquals("5550100123", f.text.toString())
                           f.setText("123")
                       }
+                      click(s, "Manage")
                       click(s, "Save contacts")
                       assertEquals("5550100123", prefs.getString("phone0", ""))
                   }
@@ -423,18 +501,19 @@ jobs:
           
               @Test fun simulatedAccidentCompletesWithoutSms() {
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
-                      click(s, "Simulate accident (no SMS)")
-                      await("demo countdown") { statusContains("TEST • Alert in") }
-                      await("demo completion", 20000L) { statusContains("TEST complete • No real SMS sent") }
+                      click(s, "Simulate accident")
+                      await("demo countdown") { statusContains("DEMO SOS • Alert in") }
+                      await("demo completion", 20000L) { statusContains("Save a contact") }
                       await("demo service stopped") { !MonitorService.running }
                       }
               }
           
               @Test fun cancelPendingAlert() {
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
-                      click(s, "Simulate accident (no SMS)")
-                      await("demo countdown") { statusContains("TEST • Alert in") }
-                      click(s, "I'm safe • Cancel pending alert")
+                      click(s, "Simulate accident")
+                      await("demo countdown") { statusContains("DEMO SOS • Alert in") }
+                      await("cancel button visible") { var shown = false; s.onActivity { a -> shown = views(a.window.decorView).filterIsInstance<Button>().any { it.text.toString() == "I am safe" && it.isShown } }; shown }
+                      click(s, "I am safe")
                       await("alert cancelled") { statusContains("Alert cancelled • No SMS sent") }
                       await("service stopped after cancel") { !MonitorService.running }
                       SystemClock.sleep(11000L)
@@ -445,7 +524,7 @@ jobs:
               @Test fun manualSosInDemoMode() {
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
                       s.onActivity { a -> views(a.window.decorView).filterIsInstance<EditText>()[0].setText("5550100123") }
-                      click(s, "SOS • Demo countdown")
+                      click(s, "Simulate accident")
                       await("SOS countdown") { statusContains("DEMO SOS • Alert in") }
                       await("SOS demo completed", 20000L) { statusContains("SMS draft ready • Nothing sent") }
                       assertEquals("5550100123", prefs.getString("draftPhone", ""))
@@ -456,9 +535,9 @@ jobs:
           
               @Test fun startAndStopMonitoring() {
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
-                      click(s, "Start monitoring")
+                      s.onActivity { a -> views(a.window.decorView).filterIsInstance<Switch>().single().isChecked = true }
                       await("monitoring active") { MonitorService.running && statusContains("Monitoring on") }
-                      click(s, "Stop monitoring")
+                      s.onActivity { a -> views(a.window.decorView).filterIsInstance<Switch>().single().isChecked = false }
                       await("monitoring stopped") { !MonitorService.running && statusContains("Monitoring off") }
                   }
               }

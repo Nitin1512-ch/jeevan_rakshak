@@ -86,6 +86,7 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.SEND_SMS"/>
+              <uses-feature android:name="android.hardware.telephony" android:required="false"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
               <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false"/>
@@ -525,6 +526,7 @@ jobs:
               @android.annotation.SuppressLint("MissingPermission")
               private fun dispatch(ctx: Context, phones: List<String>, location: Location?) {
                   if (!ctx.allowed(Manifest.permission.SEND_SMS)) { status(ctx,"SMS permission missing • No SMS sent"); return }
+                  if (!ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY)) { status(ctx,"SMS unavailable on this device • No SMS sent"); return }
                   val p = ctx.store()
                   val message = "Jeevan Rakshak SOS: I need help. Please contact me. " + (if (location != null) "Recent device location: https://maps.google.com/?q=${location.latitude},${location.longitude}" else "Recent location unavailable.")
                   val manager = SmsManager.getDefault()

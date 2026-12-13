@@ -399,10 +399,16 @@ jobs:
                   if (!saveContacts(false)) return
                   val phones = ManualSms.contacts(this)
                   if (phones.isEmpty()) { ManualSms.status(this,"No saved contacts • No SMS sent"); refreshDashboard(); return }
-                  if (!allowed(Manifest.permission.SEND_SMS)) {
-                      ManualSms.status(this,"SMS permission required • No SMS sent")
-                      requestPermissions(arrayOf(Manifest.permission.SEND_SMS), 22)
-                      return
+                  val need = mutableListOf<String>()
+                  if (!allowed(Manifest.permission.SEND_SMS)) need.add(Manifest.permission.SEND_SMS)
+                  if (!allowed(Manifest.permission.ACCESS_FINE_LOCATION) && !allowed(Manifest.permission.ACCESS_COARSE_LOCATION) &&
+                      !store().getBoolean("manualLocationAsked",false)) {
+                      need.add(Manifest.permission.ACCESS_FINE_LOCATION); need.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                      store().edit().putBoolean("manualLocationAsked",true).apply()
+                  }
+                  if (need.isNotEmpty()) {
+                      ManualSms.status(this,"Grant SMS permission and optionally location • No SMS sent yet")
+                      requestPermissions(need.toTypedArray(),22); return
                   }
                   val now = SystemClock.elapsedRealtime()
                   if (now - lastSosTap < 10000L || ManualSms.pending(this)) {
@@ -450,17 +456,22 @@ jobs:
           import android.net.Uri
           import android.os.SystemClock
           import android.telephony.SmsManager
+          import android.location.LocationListener
+          import android.os.Handler
+          import android.os.Looper
           import java.util.UUID
           
           internal object ManualSms {
               private const val STATUS = "manualSmsStatus"
+              private var locating = false
               fun status(ctx: Context, text: String) { ctx.store().edit().putString(STATUS,text).apply() }
               fun contacts(ctx: Context): List<String> = (0..3).mapNotNull { ctx.store().getString("phone$it",null) }.filter { it.matches(Regex("\\+?[0-9]{7,15}")) }.distinct()
               fun pending(ctx: Context): Boolean {
                   val p = ctx.store()
                   val age = SystemClock.elapsedRealtime() - p.getLong("smsStarted",-120001L)
-                  return p.getInt("smsRemaining",0) > 0 && age in 0L..120000L
+                  return locating || (p.getInt("smsRemaining",0) > 0 && age in 0L..120000L)
               }
+              @android.annotation.SuppressLint("MissingPermission")
               private fun recentLocation(ctx: Context): Location? {
                   if (!ctx.allowed(Manifest.permission.ACCESS_FINE_LOCATION) && !ctx.allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) return null
                   val lm = ctx.getSystemService(LocationManager::class.java) ?: return null
@@ -469,13 +480,52 @@ jobs:
                   }.filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0L..120_000_000_000L }
                       .maxByOrNull { it.elapsedRealtimeNanos }
               }
-              @Suppress("DEPRECATION")
+              @android.annotation.SuppressLint("MissingPermission")
               fun send(ctx: Context, phones: List<String>) {
                   if (!ctx.allowed(Manifest.permission.SEND_SMS)) { status(ctx,"SMS permission missing • No SMS sent"); return }
                   if (phones.isEmpty()) { status(ctx,"No saved contacts • No SMS sent"); return }
                   if (pending(ctx)) return
+                  val app = ctx.applicationContext
+                  val recent = recentLocation(app)
+                  if (recent != null || (!app.allowed(Manifest.permission.ACCESS_FINE_LOCATION) && !app.allowed(Manifest.permission.ACCESS_COARSE_LOCATION))) {
+                      dispatch(app,phones,recent); return
+                  }
+                  val lm = app.getSystemService(LocationManager::class.java)
+                  if (lm == null) { dispatch(app,phones,null); return }
+                  val handler = Handler(Looper.getMainLooper())
+                  locating = true
+                  status(app,"Getting location • SOS will send even if location is unavailable")
+                  var finished = false
+                  lateinit var listener: LocationListener
+                  fun finish(location: Location?) {
+                      if (finished) return
+                      finished = true; locating = false
+                      try { lm.removeUpdates(listener) } catch (_: Exception) {}
+                      dispatch(app,phones,location)
+                  }
+                  listener = object : LocationListener {
+                      override fun onLocationChanged(location: Location) {
+                          if (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos in 0L..120_000_000_000L) finish(location)
+                      }
+                      override fun onProviderEnabled(provider: String) {}
+                      override fun onProviderDisabled(provider: String) {}
+                      @Deprecated("Deprecated in Android") override fun onStatusChanged(provider: String, status: Int, extras: android.os.Bundle?) {}
+                  }
+                  var registered = false
+                  for (provider in listOf(LocationManager.GPS_PROVIDER,LocationManager.NETWORK_PROVIDER)) {
+                      try {
+                          if (lm.isProviderEnabled(provider)) {
+                              lm.requestLocationUpdates(provider,0L,0f,listener,Looper.getMainLooper()); registered = true
+                          }
+                      } catch (_: Exception) {}
+                  }
+                  if (!registered) finish(null) else handler.postDelayed({ finish(null) },5000L)
+              }
+              @Suppress("DEPRECATION")
+              @android.annotation.SuppressLint("MissingPermission")
+              private fun dispatch(ctx: Context, phones: List<String>, location: Location?) {
+                  if (!ctx.allowed(Manifest.permission.SEND_SMS)) { status(ctx,"SMS permission missing • No SMS sent"); return }
                   val p = ctx.store()
-                  val location = recentLocation(ctx)
                   val message = "Jeevan Rakshak SOS: I need help. Please contact me. " + (if (location != null) "Recent device location: https://maps.google.com/?q=${location.latitude},${location.longitude}" else "Recent location unavailable.")
                   val manager = SmsManager.getDefault()
                   val parts = try { manager.divideMessage(message) } catch (_: Exception) { status(ctx,"Unable to prepare SMS • No SMS sent"); return }

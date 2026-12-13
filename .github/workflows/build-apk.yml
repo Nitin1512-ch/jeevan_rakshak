@@ -535,9 +535,9 @@ jobs:
           
               @Test fun startAndStopMonitoring() {
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
-                      s.onActivity { a -> views(a.window.decorView).filterIsInstance<Switch>().single().isChecked = true }
+                      s.onActivity { a -> views(a.window.decorView).filterIsInstance<Switch>().single().setChecked(true) }
                       await("monitoring active") { MonitorService.running && statusContains("Monitoring on") }
-                      s.onActivity { a -> views(a.window.decorView).filterIsInstance<Switch>().single().isChecked = false }
+                      s.onActivity { a -> views(a.window.decorView).filterIsInstance<Switch>().single().setChecked(false) }
                       await("monitoring stopped") { !MonitorService.running && statusContains("Monitoring off") }
                   }
               }
@@ -546,7 +546,7 @@ jobs:
       - name: Compile and package APK
         working-directory: android-build
         run: |
-          gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+          gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
           cp app/build/outputs/apk/debug/app-debug.apk ../Jeevan-Rakshak-Demo.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose ../Jeevan-Rakshak-Demo.apk
           sha256sum ../Jeevan-Rakshak-Demo.apk > ../Jeevan-Rakshak-Demo.apk.sha256

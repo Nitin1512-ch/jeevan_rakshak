@@ -1,4 +1,4 @@
-name: Build Jeevan Rakshak APK
+name: Build Jeevan Rakshak Management Demo
 on:
   workflow_dispatch:
   push:
@@ -62,11 +62,11 @@ jobs:
               namespace 'org.jeevanrakshak'
               compileSdk 34
               defaultConfig {
-                  applicationId 'org.jeevanrakshak'
+                  applicationId 'org.jeevanrakshak.demo'
                   minSdk 26
                   targetSdk 34
                   versionCode 1
-                  versionName '1.0-demo'
+                  versionName '1.0-management-demo'
                   testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
               }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
@@ -84,16 +84,13 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-              <uses-permission android:name="android.permission.SEND_SMS"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
               <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false"/>
-              <uses-feature android:name="android.hardware.telephony" android:required="false"/>
-              <application android:label="Jeevan Rakshak" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
+              <application android:label="Jeevan Rakshak Demo" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false">
                   <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
                   <service android:name=".MonitorService" android:exported="false" android:foregroundServiceType="location"/>
-                  <receiver android:name=".SmsResult" android:exported="false"/>
               </application>
           </manifest>
           JR_SOURCE_2_END
@@ -108,7 +105,6 @@ jobs:
           import android.hardware.*
           import android.location.*
           import android.os.*
-          import android.telephony.SmsManager
           import kotlin.math.*
           
           class MonitorService : Service(), SensorEventListener, LocationListener {
@@ -138,7 +134,7 @@ jobs:
               private fun pi(action: String, id: Int) = PendingIntent.getService(this, id, Intent(this, MonitorService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
               private fun notification(s: String, warning: Boolean = false): Notification {
                   val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                  val b = Notification.Builder(this, if (warning) "alert" else "monitor").setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("Jeevan Rakshak").setContentText(s).setStyle(Notification.BigTextStyle().bigText(s)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+                  val b = Notification.Builder(this, if (warning) "alert" else "monitor").setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle("Jeevan Rakshak Demo").setContentText(s).setStyle(Notification.BigTextStyle().bigText(s)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
                   if (warning) b.addAction(Notification.Action.Builder(null, "I'm safe / Cancel", pi(CANCEL, 2)).build())
                   else b.addAction(Notification.Action.Builder(null, "Stop", pi(STOP, 3)).build())
                   return b.build()
@@ -166,7 +162,7 @@ jobs:
                             catch (_: IllegalArgumentException) { /* Provider unavailable on this device. */ }
                       }
                   } else { last = null }
-                  if (action == DEMO) alert(true) else if (action == SOS) alert(!store().getBoolean("live", false)) else if (deadline == 0L) status("Monitoring on • ${if (store().getBoolean("live", false)) "Live alerts enabled" else "Demo mode"}")
+                  if (action == DEMO) alert(true) else if (action == SOS) alert(false) else if (deadline == 0L) status("Monitoring on • Demo mode only")
                   return START_NOT_STICKY
               }
               private fun postNotification(id: Int, value: Notification) {
@@ -184,48 +180,28 @@ jobs:
                   if (motion > 30f) { impact = now; quiet = 0L; return }
                   if (impact == 0L) return
                   if (now - impact > 6000) { impact = 0; quiet = 0; return }
-                  if (motion < 2.5f) { if (quiet == 0L) quiet = now; if (now - quiet >= 2000L) { impact = 0; quiet = 0; alert(!store().getBoolean("live", false)) } } else quiet = 0
+                  if (motion < 2.5f) { if (quiet == 0L) quiet = now; if (now - quiet >= 2000L) { impact = 0; quiet = 0; alert(true) } } else quiet = 0
               }
               private fun alert(test: Boolean) {
                   if (deadline != 0L) return
-                  demo = test; deadline = SystemClock.elapsedRealtime() + 10000L
+                  demo = test; store().edit().remove("draftBody").remove("draftPhone").apply(); deadline = SystemClock.elapsedRealtime() + 10000L
                   val task = object : Runnable { override fun run() {
                       val secs = ceil((deadline - SystemClock.elapsedRealtime()) / 1000.0).toInt()
                       if (secs <= 0) { deadline = 0; countdown = null; nm.cancel(102); cooldown = SystemClock.elapsedRealtime() + 30000; dispatch(); return }
-                      val s = "${if (demo) "TEST" else "Possible accident"} • Alert in $secs s. Cancel if safe."
+                      val s = "${if (demo) "TEST" else "DEMO SOS"} • Alert in $secs s. Cancel if safe."
                       report(s); postNotification(102, notification(s, true)); h.postDelayed(this, 250)
                   } }; countdown = task; h.post(task)
               }
               private fun cancel() { if (deadline == 0L) return; countdown?.let { h.removeCallbacks(it) }; countdown = null; deadline = 0; cooldown = SystemClock.elapsedRealtime() + 30000; nm.cancel(102); status("Alert cancelled • No SMS sent"); if (!monitoring) finishSession() }
               private fun finishSession() { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
               private fun dispatch() {
-                  if (demo || !store().getBoolean("live", false)) { status("TEST complete • No real SMS sent"); if (!monitoring) finishSession(); return }
-                  val phones = (0..3).mapNotNull { store().getString("phone$it", "") }.filter { it.isNotBlank() }.distinct()
-                  if (phones.isEmpty() || checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) { status("Alert not sent • Missing contacts or SMS permission"); if (!monitoring) finishSession(); return }
-                  val l = last?.takeIf { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos <= 120_000_000_000L }
-                  val msg = "Jeevan Rakshak: Possible emergency. Please check on me. " + (if (l != null) "Location: https://maps.google.com/?q=${l.latitude},${l.longitude}" else "Current location unavailable.")
-                  var queued = 0
-                  if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
-                      status("Alert not sent • Device has no cellular telephony support")
-                      if (!monitoring) finishSession()
-                      return
-                  }
-                  val sms = if (Build.VERSION.SDK_INT >= 31) getSystemService(SmsManager::class.java) else SmsManager.getDefault()
-                  if (sms == null) {
-                      status("Alert not sent • SMS service unavailable")
-                      if (!monitoring) finishSession()
-                      return
-                  }
-                  for ((i, phone) in phones.withIndex()) try {
-                      val parts = sms.divideMessage(msg)
-                      val sent = ArrayList<PendingIntent>()
-                      for (j in parts.indices) { val it = Intent(this, SmsResult::class.java).putExtra("contact", i+1).putExtra("part", j+1).putExtra("parts", parts.size).setData(android.net.Uri.parse("jr://sms/${SystemClock.elapsedRealtimeNanos()}/$i/$j")); sent.add(PendingIntent.getBroadcast(this, 0, it, PendingIntent.FLAG_IMMUTABLE)) }
-                      if (checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) break
-                      if (parts.size == 1) sms.sendTextMessage(phone, null, parts[0], sent[0], null) else sms.sendMultipartTextMessage(phone, null, parts, sent, null)
-                      queued++
-                  } catch (_: SecurityException) { break }
-                    catch (_: Exception) { /* Continue with the remaining contacts. */ }
-                  status("SMS submitted for $queued/${phones.size} contacts • Delivery not confirmed")
+                  if (demo) { status("TEST complete • No real SMS sent"); if (!monitoring) finishSession(); return }
+                  val phone = (0..3).mapNotNull { store().getString("phone$it", "") }.firstOrNull { it.isNotBlank() }
+                  if (phone == null) { status("DEMO SOS complete • Save a contact to prepare an SMS draft"); if (!monitoring) finishSession(); return }
+                  val l = last?.takeIf { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0L..120_000_000_000L }
+                  val msg = "Jeevan Rakshak DEMO / TEST ONLY. No emergency reported. " + (if (l != null) "Example location (current device): https://maps.google.com/?q=${l.latitude},${l.longitude}" else "Current location unavailable.")
+                  store().edit().putString("draftPhone", phone).putString("draftBody", msg).apply()
+                  status("DEMO SOS complete • SMS draft ready • Nothing sent")
                   if (!monitoring) finishSession()
               }
               override fun onLocationChanged(location: Location) { if (last == null || location.elapsedRealtimeNanos >= last!!.elapsedRealtimeNanos) last = location }
@@ -235,14 +211,6 @@ jobs:
               override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
               override fun onBind(intent: Intent?): IBinder? = null
               override fun onDestroy() { running = false; h.removeCallbacksAndMessages(null); sensors.unregisterListener(this); try { locations.removeUpdates(this) } catch (_: Exception) {}; nm.cancel(102); if (deadline != 0L) report("Monitoring ended • Pending alert cancelled"); super.onDestroy() }
-          }
-          class SmsResult : BroadcastReceiver() {
-              override fun onReceive(context: Context, intent: Intent) {
-                  val result = if (resultCode == Activity.RESULT_OK) "sent to network (delivery unconfirmed)" else "failed (code $resultCode)"
-                  val old = context.store().getString("status", "") ?: ""
-                  val line = "Contact ${intent.getIntExtra("contact",0)} part ${intent.getIntExtra("part",0)}/${intent.getIntExtra("parts",0)}: $result"
-                  context.report((old + "\n" + line).takeLast(1200))
-              }
           }
           JR_SOURCE_3_END
           mkdir -p 'app/src/main/java/org/jeevanrakshak'
@@ -271,7 +239,6 @@ jobs:
           class MainActivity : Activity() {
               private lateinit var root: LinearLayout
               private lateinit var state: TextView
-              private lateinit var live: Switch
               private val fields = ArrayList<EditText>()
               private val handler = Handler(Looper.getMainLooper())
               private val refresh = object : Runnable {
@@ -298,28 +265,21 @@ jobs:
                   window.statusBarColor = NAVY; window.navigationBarColor = NAVY
                   root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(20), dp(20), dp(28)); setBackgroundColor(NAVY) }
                   setContentView(ScrollView(this).apply { setBackgroundColor(NAVY); addView(root) })
-                  text("JEEVAN RAKSHAK", 27f, true)
+                  text("JEEVAN RAKSHAK • DEMO", 27f, true)
                   text("Viksit Bharat Ki Pehchaan • Road Safety", 15f)
                   state = text("Monitoring off", 19f, true)
-                  text("Experimental crash detection. Not a substitute for emergency services. May miss crashes or give false alarms.", 14f)
+                  text("Management prototype only. Experimental crash detection; no automatic SMS or emergency dispatch. May miss crashes or give false alarms.", 14f)
                   text("Emergency contacts (up to four)", 19f, true)
                   repeat(4) { i ->
                       val f = EditText(this).apply { hint = "Contact ${i + 1} phone number"; inputType = android.text.InputType.TYPE_CLASS_PHONE; setSingleLine(); setTextColor(LIGHT); setHintTextColor(0xff94a3b8.toInt()); setText(store().getString("phone$i", "")) }
                       fields.add(f); root.addView(f, ViewGroup.LayoutParams(-1, -2))
                   }
                   button("Save contacts") { saveContacts(true) }
-                  live = Switch(this).apply { text = "Enable real SMS alerts (charges may apply)"; setTextColor(LIGHT); isChecked = store().getBoolean("live", false); setPadding(0, dp(10), 0, dp(10)) }
-                  root.addView(live)
-                  live.setOnCheckedChangeListener { _, checked ->
-                      if (checked) {
-                          AlertDialog.Builder(this).setTitle("Enable real alerts?").setMessage("Only enable with consent from your contacts. A suspected crash can send an SMS with your location after 10 seconds. False alarms are possible.")
-                              .setPositiveButton("Enable") { _, _ -> store().edit().putBoolean("live", true).apply() }
-                              .setNegativeButton("Cancel") { _, _ -> live.isChecked = false }.setOnCancelListener { live.isChecked = false }.show()
-                      } else store().edit().putBoolean("live", false).apply()
-                  }
+                  text("Demo mode: alerts are simulated. An SMS draft can be opened manually after SOS; no message is sent automatically.", 14f)
                   button("Start monitoring") { launch(MonitorService.START) }
                   button("Stop monitoring", 0xff475569.toInt()) { stopService(Intent(this, MonitorService::class.java)); report("Monitoring off") }
-                  button("SOS • Request help", 0xffb91c1c.toInt()) { launch(MonitorService.SOS) }
+                  button("SOS • Demo countdown", 0xffb91c1c.toInt()) { launch(MonitorService.SOS) }
+                  button("Open prepared SMS draft") { openDraft() }
                   button("Simulate accident (no SMS)", 0xff0369a1.toInt()) { launch(MonitorService.DEMO) }
                   button("I'm safe • Cancel pending alert", 0xff15803d.toInt()) {
                       if (MonitorService.running) startService(Intent(this, MonitorService::class.java).setAction(MonitorService.CANCEL))
@@ -328,9 +288,22 @@ jobs:
                   button("Find nearby hospitals") { open("https://www.google.com/maps/search/hospitals+near+me/") }
                   button("Find nearby police stations") { open("https://www.google.com/maps/search/police+stations+near+me/") }
                   button("Dial 112 (India)", 0xffb91c1c.toInt()) { open("tel:112", Intent.ACTION_DIAL) }
-                  text("Test with simulated alerts before enabling live SMS. GPS and mobile service are not guaranteed. Monitoring can stop when Android restricts the app.", 13f)
+                  text("Test alerts only. GPS availability varies. Monitoring can stop when Android restricts the app. Do not rely on this prototype in emergencies.", 13f)
               }
               private fun open(uri: String, action: String = Intent.ACTION_VIEW) { try { startActivity(Intent(action, Uri.parse(uri))) } catch (_: Exception) { Toast.makeText(this, "No compatible app found", Toast.LENGTH_SHORT).show() } }
+              private fun openDraft() {
+                  val phone = store().getString("draftPhone", "").orEmpty()
+                  val body = store().getString("draftBody", "").orEmpty()
+                  if (phone.isBlank() || body.isBlank()) { Toast.makeText(this, "Complete the demo SOS countdown with a saved contact first", Toast.LENGTH_LONG).show(); return }
+                  AlertDialog.Builder(this).setTitle("Open a test SMS?")
+                      .setMessage("Your messaging app will show a test message and may include your location. Nothing is sent unless you press Send there.")
+                      .setNegativeButton("Cancel", null)
+                      .setPositiveButton("Open draft") { _, _ ->
+                          try {
+                              startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", phone, null)).putExtra("sms_body", body))
+                          } catch (_: ActivityNotFoundException) { Toast.makeText(this, "No SMS app available", Toast.LENGTH_SHORT).show() }
+                      }.show()
+              }
               private fun saveContacts(show: Boolean): Boolean {
                   val phones = fields.map { it.text.toString().trim().replace(Regex("[ ()-]"), "") }
                   if (phones.any { it.isNotEmpty() && !it.matches(Regex("\\+?[0-9]{7,15}")) }) { Toast.makeText(this, "Enter valid phone numbers", Toast.LENGTH_LONG).show(); return false }
@@ -344,9 +317,6 @@ jobs:
                   val need = mutableListOf<String>()
                   if (!allowed(Manifest.permission.ACCESS_FINE_LOCATION) && !allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) { need.add(Manifest.permission.ACCESS_FINE_LOCATION); need.add(Manifest.permission.ACCESS_COARSE_LOCATION) }
                   if (Build.VERSION.SDK_INT >= 33 && !allowed(Manifest.permission.POST_NOTIFICATIONS)) need.add(Manifest.permission.POST_NOTIFICATIONS)
-                  val real = action != MonitorService.DEMO && store().getBoolean("live", false)
-                  if (real && (0..3).none { !store().getString("phone$it", "").isNullOrBlank() }) { report("Save at least one emergency contact first"); return }
-                  if (real && !allowed(Manifest.permission.SEND_SMS)) need.add(Manifest.permission.SEND_SMS)
                   if (need.isNotEmpty()) { next = action; requestPermissions(need.toTypedArray(), 21) } else start(action)
               }
               private fun start(action: String) { try { startForegroundService(Intent(this, MonitorService::class.java).setAction(action)) } catch (e: Exception) { report("Unable to start: ${e.javaClass.simpleName}") } }
@@ -354,7 +324,7 @@ jobs:
                   super.onRequestPermissionsResult(requestCode, permissions, grantResults)
                   if (requestCode != 21) return
                   val action = next ?: return; next = null
-                  if ((!allowed(Manifest.permission.ACCESS_FINE_LOCATION) && !allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) || (Build.VERSION.SDK_INT >= 33 && !allowed(Manifest.permission.POST_NOTIFICATIONS)) || (action != MonitorService.DEMO && store().getBoolean("live", false) && !allowed(Manifest.permission.SEND_SMS))) { report("Required permissions denied. Monitoring not started."); return }
+                  if ((!allowed(Manifest.permission.ACCESS_FINE_LOCATION) && !allowed(Manifest.permission.ACCESS_COARSE_LOCATION)) || (Build.VERSION.SDK_INT >= 33 && !allowed(Manifest.permission.POST_NOTIFICATIONS))) { report("Required permissions denied. Monitoring not started."); return }
                   start(action)
               }
               override fun onResume() { super.onResume(); handler.post(refresh) }
@@ -373,7 +343,6 @@ jobs:
           import android.view.ViewGroup
           import android.widget.Button
           import android.widget.EditText
-          import android.widget.Switch
           import android.widget.TextView
           import androidx.test.core.app.ActivityScenario
           import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -394,8 +363,7 @@ jobs:
                   await("monitor service stopped") { !MonitorService.running }
                   assertTrue(prefs.edit().clear().commit())
                   // CI explicitly grants GPS and notification permissions; SMS is never granted.
-                  assertEquals(PackageManager.PERMISSION_DENIED, ctx.checkSelfPermission(android.Manifest.permission.SEND_SMS))
-                  assertFalse(prefs.getBoolean("live", false))
+                  assertFalse(ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().contains(android.Manifest.permission.SEND_SMS))
               }
           
               @After fun cleanup() {
@@ -430,10 +398,9 @@ jobs:
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
                       s.onActivity { a ->
                           val all = views(a.window.decorView)
-                          assertTrue(all.filterIsInstance<TextView>().any { it.text.toString() == "JEEVAN RAKSHAK" })
+                          assertTrue(all.filterIsInstance<TextView>().any { it.text.toString() == "JEEVAN RAKSHAK • DEMO" })
                           assertEquals(4, all.filterIsInstance<EditText>().size)
-                          assertFalse(all.filterIsInstance<Switch>().single().isChecked)
-                          assertTrue(all.filterIsInstance<Button>().any { it.text.toString() == "SOS • Request help" })
+                          assertTrue(all.filterIsInstance<Button>().any { it.text.toString() == "SOS • Demo countdown" })
                       }
                   }
               }
@@ -460,8 +427,7 @@ jobs:
                       await("demo countdown") { statusContains("TEST • Alert in") }
                       await("demo completion", 20000L) { statusContains("TEST complete • No real SMS sent") }
                       await("demo service stopped") { !MonitorService.running }
-                      assertFalse(prefs.getBoolean("live", false))
-                  }
+                      }
               }
           
               @Test fun cancelPendingAlert() {
@@ -478,9 +444,12 @@ jobs:
           
               @Test fun manualSosInDemoMode() {
                   ActivityScenario.launch(MainActivity::class.java).use { s ->
-                      click(s, "SOS • Request help")
-                      await("SOS countdown") { statusContains("TEST • Alert in") }
-                      await("SOS demo completed", 20000L) { statusContains("TEST complete • No real SMS sent") }
+                      s.onActivity { a -> views(a.window.decorView).filterIsInstance<EditText>()[0].setText("5550100123") }
+                      click(s, "SOS • Demo countdown")
+                      await("SOS countdown") { statusContains("DEMO SOS • Alert in") }
+                      await("SOS demo completed", 20000L) { statusContains("SMS draft ready • Nothing sent") }
+                      assertEquals("5550100123", prefs.getString("draftPhone", ""))
+                      assertTrue(prefs.getString("draftBody", "").orEmpty().startsWith("Jeevan Rakshak DEMO / TEST ONLY"))
                       await("SOS service stopped") { !MonitorService.running }
                   }
               }
@@ -499,9 +468,9 @@ jobs:
         working-directory: android-build
         run: |
           gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../Jeevan-Rakshak.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose ../Jeevan-Rakshak.apk
-          sha256sum ../Jeevan-Rakshak.apk > ../Jeevan-Rakshak.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk ../Jeevan-Rakshak-Demo.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose ../Jeevan-Rakshak-Demo.apk
+          sha256sum ../Jeevan-Rakshak-Demo.apk > ../Jeevan-Rakshak-Demo.apk.sha256
       - name: Print full Android lint report
         if: always()
         shell: bash
@@ -519,27 +488,10 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: Jeevan-Rakshak-APK
+          name: Jeevan-Rakshak-Demo-APK
           path: |
-            Jeevan-Rakshak.apk
-            Jeevan-Rakshak.apk.sha256
-          if-no-files-found: error
-      - name: Build unsigned release APK and app bundle
-        working-directory: android-build
-        run: |
-          gradle --no-daemon :app:assembleRelease :app:bundleRelease
-          cp app/build/outputs/apk/release/app-release-unsigned.apk ../Jeevan-Rakshak-release-unsigned.apk
-          cp app/build/outputs/bundle/release/app-release.aab ../Jeevan-Rakshak-release-unsigned.aab
-          cd ..
-          sha256sum Jeevan-Rakshak-release-unsigned.apk Jeevan-Rakshak-release-unsigned.aab > release-checksums.sha256
-      - name: Upload unsigned release packages for local signing
-        uses: actions/upload-artifact@v4
-        with:
-          name: Jeevan-Rakshak-release-unsigned
-          path: |
-            Jeevan-Rakshak-release-unsigned.apk
-            Jeevan-Rakshak-release-unsigned.aab
-            release-checksums.sha256
+            Jeevan-Rakshak-Demo.apk
+            Jeevan-Rakshak-Demo.apk.sha256
           if-no-files-found: error
       - name: Enable emulator hardware acceleration
         shell: bash
@@ -558,10 +510,10 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            adb install -r Jeevan-Rakshak.apk
-            adb shell pm grant org.jeevanrakshak android.permission.ACCESS_COARSE_LOCATION
-            adb shell pm grant org.jeevanrakshak android.permission.ACCESS_FINE_LOCATION
-            adb shell pm grant org.jeevanrakshak android.permission.POST_NOTIFICATIONS
+            adb install -r Jeevan-Rakshak-Demo.apk
+            adb shell pm grant org.jeevanrakshak.demo android.permission.ACCESS_COARSE_LOCATION
+            adb shell pm grant org.jeevanrakshak.demo android.permission.ACCESS_FINE_LOCATION
+            adb shell pm grant org.jeevanrakshak.demo android.permission.POST_NOTIFICATIONS
             gradle --project-dir android-build --no-daemon :app:connectedDebugAndroidTest
       - name: Upload emulator test results
         if: always()
